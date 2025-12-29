@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>旅宿數據儀表板 - 宿家資訊</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        [v-cloak] { display: none; }
+        .chart-container { position: relative; height: 450px; width: 100%; }
+        .stat-card { transition: all 0.3s ease; }
+    </style>
+</head>
+<body class="bg-slate-50 p-4 md:p-8">
+
+<div id="app" v-cloak class="max-w-7xl mx-auto">
+    <div class="mb-8 flex justify-between items-end">
+        <div>
+            <h1 class="text-3xl font-black text-slate-800 tracking-tight">旅宿數據分析儀表板-宿家資訊開發</h1>
+            <p class="text-slate-500">數據實時連動：縣市與鄉鎮深度分析</p>
+        </div>
+        <div v-if="loading" class="text-blue-600 animate-pulse font-bold text-sm">數據加載中...</div>
+    </div>
+
+    <div class="bg-white p-6 rounded-3xl shadow-sm border border-slate-200 mb-8 grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div class="space-y-2">
+            <label class="text-sm font-bold text-slate-600 flex items-center">
+                <span class="w-5 h-5 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center mr-2 text-[10px]">1</span>
+                類別篩選
+            </label>
+            <select v-model="filter.type" class="w-full border-slate-200 rounded-xl p-3 bg-slate-50 focus:ring-2 focus:ring-blue-500 outline-none">
+                <option value="">全部類別</option>
+                <option v-for="t in uniqueTypes" :key="t" :value="t">{{ t }}</option>
+            </select>
+        </div>
+        <div class="space-y-2">
+            <label class="text-sm font-bold text-slate-600 flex items-center">
+                <span class="w-5 h-5 bg-indigo-100 text-indigo-600 rounded-full flex items-center justify-center mr-2 text-[10px]">2</span>
+                縣市篩選 (圖表切換至鄉鎮)
+            </label>
+            <select v-model="filter.city" @change="filter.town = ''" class="w-full border-slate-200 rounded-xl p-3 bg-slate-50 focus:ring-2 focus:ring-indigo-500 outline-none">
+                <option value="">所有縣市</option>
+                <option v-for="c in uniqueCities" :key="c" :value="c">{{ c }}</option>
+            </select>
+        </div>
+        <div class="space-y-2">
+            <label class="text-sm font-bold text-slate-600 flex items-center">
+                <span class="w-5 h-5 bg-slate-100 text-slate-600 rounded-full flex items-center justify-center mr-2 text-[10px]">3</span>
+                鄉鎮篩選
+            </label>
+            <select v-model="filter.town" class="w-full border-slate-200 rounded-xl p-3 bg-slate-50 focus:ring-2 focus:ring-slate-500 outline-none">
+                <option value="">所有鄉鎮</option>
+                <option v-for="t in availableTowns" :key="t" :value="t">{{ t }}</option>
+            </select>
+        </div>
+    </div>
+
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6 mb-8">
+        <div v-for="(count, name) in summary" :key="name" class="stat-card bg-white p-6 rounded-3xl shadow-sm border-l-4" :class="getCardStyle(name)">
+            <p class="text-slate-500 text-xs font-bold mb-1 uppercase tracking-wider">{{ name }}</p>
+            <div class="flex items-baseline gap-2">
+                <span class="text-2xl md:text-3xl font-black text-slate-800">{{ count.toLocaleString() }}</span>
+                <span class="text-slate-400 text-xs">家</span>
+            </div>
+        </div>
+    </div>
+
+    <div class="bg-white p-6 md:p-8 rounded-3xl shadow-sm border border-slate-200 mb-8">
+        <div class="flex justify-between items-center mb-6">
+            <h3 class="font-bold text-slate-700 flex items-center">
+                <svg class="w-5 h-5 mr-2 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 8v8m-4-5v5m-4-2v2m-2 4h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                {{ filter.city ? filter.city + ' - 鄉鎮排名統計' : '全台縣市排名統計' }}
+            </h3>
+            <span class="px-3 py-1 bg-blue-50 text-blue-600 rounded-full text-xs font-bold">
+                {{ filter.type ? '依 ' + filter.type + ' 排序' : '依總量排序' }}
+            </span>
+        </div>
+        <div class="chart-container">
+            <canvas id="mainChart"></canvas>
+        </div>
+    </div>
+
+    <div class="bg-white rounded-3xl shadow-sm border border-slate-200 overflow-hidden">
+        <div class="px-8 py-5 border-b border-slate-100 bg-slate-50/50 flex justify-between items-center">
+            <h3 class="font-bold text-slate-700">資料清單 ({{ filteredData.length }} 筆)</h3>
+        </div>
+        <div class="overflow-x-auto">
+
+            <div v-if="filteredData.length > 300" class="p-6 text-center text-slate-400 text-sm italic border-t border-slate-50">
+                僅顯示前 100 筆資料，請縮小篩選範圍以查看特定項目
+            </div>
+
+            <table class="w-full text-left">
+                <thead>
+                    <tr class="text-slate-400 text-xs font-bold border-b border-slate-100 uppercase tracking-widest">
+                        <th class="px-8 py-4">旅宿名稱</th>
+                        <th class="px-8 py-4">類別</th>
+                        <th class="px-8 py-4">地址</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-50 text-sm">
+                    <tr v-for="item in filteredData.slice(0, 50)" :key="item['序號']" class="hover:bg-slate-50 transition-colors">
+                        <td class="px-8 py-4 font-bold text-slate-700">{{ item['民宿名稱'] || item['旅館名稱'] }}{{ item['旅宿名稱'] }}</td>
+
+                        <td class="px-8 py-4">
+                            <span class="px-3 py-1 rounded-full text-[10px] font-black uppercase" :class="getTypeBadgeClass(item['類別'])">
+                                {{ item['類別'] }}
+                            </span>
+                        </td>
+
+                        <td class="px-8 py-4 text-slate-500">{{ item['縣市'] }}{{ item['鄉鎮'] }}{{ item['地址'] }}</td>
+                    </tr>
+                </tbody>
+            </table>
+
+        </div>
+    </div>
+</div>
+
+<script>
+    const { createApp, ref, computed, onMounted, watch } = Vue;
+
+    createApp({
+        setup() {
+            const rawData = ref([]);
+            const loading = ref(true);
+            const filter = ref({ type: '', city: '', town: '' });
+            let myChart = null;
+
+            const API_URL = "https://script.google.com/macros/s/AKfycbz9_kcOWy5QECF_GyzqKCwR5kmMjiiPEGP-JOkOHAMckhUEKRW6VADuf9lgcElz4bul/exec";
+
+            const fetchData = async () => {
+                try {
+                    const response = await fetch(API_URL);
+                    rawData.value = await response.json();
+                    updateChart();
+                } catch (e) { console.error(e); } finally { loading.value = false; }
+            };
+
+            const uniqueTypes = ["國際觀光旅館", "一般觀光旅館", "旅館", "民宿"];
+            const uniqueCities = computed(() => [...new Set(rawData.value.map(i => i['縣市']))].filter(Boolean).sort());
+            const availableTowns = computed(() => {
+                if (!filter.value.city) return [];
+                return [...new Set(rawData.value.filter(i => i['縣市'] === filter.value.city).map(i => i['鄉鎮']))].filter(Boolean).sort();
+            });
+
+            const filteredData = computed(() => {
+                return rawData.value.filter(item => {
+                    return (!filter.value.type || item['類別'] === filter.value.type) &&
+                           (!filter.value.city || item['縣市'] === filter.value.city) &&
+                           (!filter.value.town || item['鄉鎮'] === filter.value.town);
+                });
+            });
+
+            const summary = computed(() => {
+                const counts = { "國際觀光旅館": 0, "一般觀光旅館": 0, "旅館": 0, "民宿": 0 };
+                filteredData.value.forEach(item => { if (counts.hasOwnProperty(item['類別'])) counts[item['類別']]++; });
+                return counts;
+            });
+
+            const updateChart = () => {
+                const ctx = document.getElementById('mainChart').getContext('2d');
+                const isCitySelected = !!filter.value.city;
+                const currentType = filter.value.type;
+
+                // 1. 決定數據分組單位 (縣市 或 鄉鎮)
+                const groupKey = isCitySelected ? '鄉鎮' : '縣市';
+                const stats = {};
+
+                // 2. 統計數據
+                const sourceData = isCitySelected 
+                    ? rawData.value.filter(i => i['縣市'] === filter.value.city) 
+                    : rawData.value;
+
+                sourceData.forEach(item => {
+                    const key = item[groupKey];
+                    const type = item['類別'];
+                    if (!key) return;
+                    if (!stats[key]) stats[key] = { "國際觀光旅館": 0, "一般觀光旅館": 0, "旅館": 0, "民宿": 0, total: 0 };
+                    if (stats[key].hasOwnProperty(type)) {
+                        stats[key][type]++;
+                        stats[key].total++;
+                    }
+                });
+
+                // 3. 排序與過濾零值項目
+                let sortedKeys = Object.keys(stats).filter(key => {
+                    return currentType ? stats[key][currentType] > 0 : stats[key].total > 0;
+                });
+
+                if (!currentType) {
+                    sortedKeys.sort((a, b) => stats[b].total - stats[a].total);
+                } else {
+                    sortedKeys.sort((a, b) => stats[b][currentType] - stats[a][currentType]);
+                }
+
+                // 4. 配色與資料集
+                const colors = { "國際觀光旅館": "#3b82f6", "一般觀光旅館": "#06b6d4", "旅館": "#f59e0b", "民宿": "#10b981" };
+                let datasets = [];
+
+                if (!currentType) {
+                    datasets = uniqueTypes.map(t => ({
+                        label: t,
+                        data: sortedKeys.map(k => stats[k][t]),
+                        backgroundColor: colors[t],
+                        borderRadius: 4
+                    }));
+                } else {
+                    datasets = [{
+                        label: currentType,
+                        data: sortedKeys.map(k => stats[k][currentType]),
+                        backgroundColor: colors[currentType],
+                        borderRadius: 6
+                    }];
+                }
+
+                if (myChart) myChart.destroy();
+                myChart = new Chart(ctx, {
+                    type: 'bar',
+                    data: { labels: sortedKeys, datasets: datasets },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: { legend: { position: 'bottom' } },
+                        scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true } }
+                    }
+                });
+            };
+
+            // 監聽 類別1 或 縣市2 的變動來更新圖表
+            watch(() => [filter.value.type, filter.value.city], updateChart);
+
+            const getCardStyle = (t) => ({ '國際觀光旅館': 'border-blue-500', '一般觀光旅館': 'border-cyan-500', '旅館': 'border-amber-500', '民宿': 'border-emerald-500' }[t]);
+
+            const getTypeBadgeClass = (t) => ({
+                '民宿': 'bg-emerald-100 text-emerald-700',
+                '國際觀光旅館': 'bg-blue-100 text-blue-700',
+                '一般觀光旅館': 'bg-cyan-100 text-cyan-700',
+                '旅館': 'bg-amber-100 text-amber-700'
+            }[t] || 'bg-slate-100 text-slate-700');
+
+            onMounted(fetchData);
+
+            return { loading, filter, filteredData, uniqueTypes, uniqueCities, availableTowns, summary, getCardStyle, getTypeBadgeClass };
+        }
+    }).mount('#app');
+</script>
+</body>
+</html>
